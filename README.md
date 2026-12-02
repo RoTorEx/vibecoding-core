@@ -19,9 +19,6 @@ Then make release-push atomically pushes only this repository's main and release
 tag and verifies the remote references. Neither command deploys or releases the
 sibling. Common deployment continues to select each image revision separately.
 
-Both projects use Vibecoding Kernel 1.3.5. Run make vibe-pull to refresh the local
-committed rules; make vibe-kernel-set configures the machine-local kernel path.
-
 ### Local speech model
 
 Run `python3 scripts/install_speech_model.py` on the execution host before enabling
