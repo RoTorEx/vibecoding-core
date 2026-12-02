@@ -67,8 +67,8 @@ meaningful checks. No subagents. Additional hosts remain deferred.
 This component owns its semantic version, changelog, release commit and annotated
 vMAJOR.MINOR.PATCH tag. The sibling version and deployment revision do not change
 when this repository is released. API protocol compatibility is separate from
-product versions. Follow the local Kernel release contract through make release
-and make release-push. Source package version, built metadata, CLI and runtime
+product versions. Use the project’s `make release` and `make release-push` targets.
+Source package version, built metadata, CLI and runtime
 version reports must agree.
 
 ## Installed copies
