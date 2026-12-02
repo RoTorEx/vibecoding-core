@@ -2,8 +2,8 @@
 
 Verified personally on 2026-10-23. Workspace paths:
 
-- Mac: /Users/alex/Documents/WorkSpace/Development/personal/apps/remote-vibecoding
-- VPS: /home/alex/Development/personal/apps/remote-vibecoding
+- Mac: `$HOME/Documents/WorkSpace/Development/personal/apps/remote-vibecoding`
+- VPS: `$HOME/Development/personal/apps/remote-vibecoding`
 
 Each contains independent telegram-vibecoding and vibecoding-core Git roots.
 Common entrypoints link to Core-owned files; there is no third Git repository.
