@@ -17,9 +17,11 @@ execution host owns its state; live cross-host session migration is deferred.
 Node Tools is a pull-only, outbound-only collector with a read-only bind of the
 API socket directory. It does not mount engine.db, captured uploads or host home.
 A read-only bind does not make a Unix socket protocol read-only: the collector
-separately rejects all mutation endpoints. Core's private API and native execution
-permissions remain unchanged. Legacy Personal Notifier activation/rollback
-instructions are recovery history, not a route for current Vibecoding delivery.
+separately rejects all mutation endpoints. A workstation can opt into a separate
+owner-only Unix socket with outcome metadata for a remote collector. That socket
+serves event cursors, completion status and project labels. Each source retains
+its own collector cursor. Legacy Personal Notifier activation and rollback
+instructions belong to its recovery workflow.
 
 ## Native execution contract
 

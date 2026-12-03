@@ -869,6 +869,38 @@ def application(engine: Engine) -> web.Application:
     return app
 
 
+def outcomes_application(engine: Engine) -> web.Application:
+    async def events(request):
+        cursor = request.query.get("after", "")
+        if len(request.query) != 1 or not cursor.isascii() or not cursor.isdecimal() or len(cursor) > 19:
+            raise web.HTTPBadRequest(text="A nonnegative event cursor is required")
+        after = int(cursor)
+        if after >= 2**63:
+            raise web.HTTPBadRequest(text="Event cursor is out of range")
+        result = []
+        for event in engine.store.events(after):
+            fields = {key: event[key] for key in ("id", "kind", "created", "session_id")}
+            if event["kind"] == "completed":
+                fields["payload"] = {"status": event["payload"].get("status", "finished")}
+            result.append(fields)
+        return web.json_response(result)
+
+    async def sessions(request):
+        result = []
+        for session in engine.store.sessions():
+            directory = Path(session["cwd"])
+            fields = {key: session[key] for key in ("id", "model", "effort")}
+            fields["name"] = directory.name or "Project"
+            fields["cwd"] = "/".join(directory.parts[-2:])
+            result.append(fields)
+        return web.json_response(result)
+
+    app = web.Application()
+    app.router.add_get("/events", events, allow_head=False)
+    app.router.add_get("/sessions", sessions, allow_head=False)
+    return app
+
+
 class EngineClient:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -906,6 +938,7 @@ async def serve(settings: Settings) -> None:
         raise RuntimeError("Another engine already owns this runtime directory") from None
     engine = Engine(settings)
     runner = web.AppRunner(application(engine), access_log=None)
+    outcomes_runner = None
     done = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -915,10 +948,19 @@ async def serve(settings: Settings) -> None:
         await runner.setup()
         await web.UnixSite(runner, str(settings.socket)).start()
         settings.socket.chmod(0o600)
+        if settings.export_outcomes:
+            settings.outcomes_socket.unlink(missing_ok=True)
+            outcomes_runner = web.AppRunner(outcomes_application(engine), access_log=None)
+            await outcomes_runner.setup()
+            await web.UnixSite(outcomes_runner, str(settings.outcomes_socket)).start()
+            settings.outcomes_socket.chmod(0o600)
         engine.start()
         log.info("Engine ready; host=%s version=%s", settings.host_id, __version__)
         await done.wait()
     finally:
+        if outcomes_runner is not None:
+            await outcomes_runner.cleanup()
+            settings.outcomes_socket.unlink(missing_ok=True)
         await runner.cleanup()
         await engine.close()
         with contextlib.suppress(FileNotFoundError):
