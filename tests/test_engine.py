@@ -1,12 +1,42 @@
 import pytest
+from aiohttp.test_utils import TestClient, TestServer
 from conftest import settle
 
 from vibecoding_core.codex import UnknownOutcome
+from vibecoding_core.engine import outcomes_application
 
 
 async def new(host, name="Session"):
     settings, engine, native, client = host
     return await client.call("/sessions", {"cwd": str(settings.development_root.parent), "name": name})
+
+
+async def test_outcomes_socket_projects_metadata_and_rejects_other_routes(host):
+    session = await new(host, name="Private chat title")
+    _, engine, _, _ = host
+    sid = session["id"]
+    first = engine.store.event(sid, "user", {"text": "Private input"})
+    second = engine.store.event(sid, "completed", {"status": "finished", "text": "Private output"})
+    async with TestClient(TestServer(outcomes_application(engine))) as client:
+        response = await client.get("/events", params={"after": str(first - 1)})
+        assert response.status == 200
+        events = await response.json()
+        assert [event["id"] for event in events] == [first, second]
+        assert set(events[0]) == {"id", "kind", "created", "session_id"}
+        assert events[1]["payload"] == {"status": "finished"}
+
+        response = await client.get("/sessions")
+        assert response.status == 200
+        assert await response.json() == [
+            {
+                **{key: session[key] for key in ("id", "model", "effort")},
+                "name": session["cwd"].split("/")[-1],
+                "cwd": "/".join(session["cwd"].split("/")[-2:]),
+            }
+        ]
+        assert (await client.get("/events", params={"after": "9999999999999999999"})).status == 400
+        assert (await client.post("/events?after=0")).status == 405
+        assert (await client.get(f"/sessions/{sid}/history")).status == 404
 
 
 async def test_native_thread_steering_and_no_prompt_injection(host):

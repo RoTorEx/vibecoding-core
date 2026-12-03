@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Offer a separate read-only Unix socket for workstation notification outcomes.
+
 - Use Core-owned workspace paths directly for source Compose operations and workspace backup discovery.
 
 - Separate Personal Notifier into its own repository and Compose project. Core

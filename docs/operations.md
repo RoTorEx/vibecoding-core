@@ -37,6 +37,12 @@ Installed operations read config/core/compose.env directly. Only explicit source
 builds consult REMOTE_VIBECODING_ROOT; lifecycle/status use installed files.
 Credential values must not enter Git, images, logs or shell command arguments.
 
+On a workstation, set `export_outcomes = true` in Core configuration to serve
+the Node Tools collector on the mode-0600 `outcomes.sock` in `runtime_dir`.
+The socket serves `GET /events?after=ID` and `GET /sessions` with the fields
+needed for notification delivery. Use this socket for a remote collector and
+give the workstation a separate cursor in Node Tools.
+
 The dedicated executor SSH key is scoped by forced command and the actual
 Compose subnet plus loopback. known_hosts comes from the host's public SSH host
 key; strict checking stays enabled. Core uses host.docker.internal/host-gateway.

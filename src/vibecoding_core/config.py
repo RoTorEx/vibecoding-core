@@ -21,12 +21,17 @@ class Settings:
     inspect_command: list[str] = field(default_factory=list)
     host_root: Path = Path("/")
     private_config_dir: Path = Path("~/.config/remote-vibecoding")
+    export_outcomes: bool = False
 
     speech_model_dir: Path = Path("~/.cache/remote-vibecoding/whisper-base")
 
     @property
     def socket(self) -> Path:
         return self.runtime_dir / "engine.sock"
+
+    @property
+    def outcomes_socket(self) -> Path:
+        return self.runtime_dir / "outcomes.sock"
 
     def host_path(self, path: Path | str) -> Path:
         path = Path(path).expanduser()
@@ -56,5 +61,6 @@ class Settings:
         for path in [self.data_dir, self.runtime_dir, self.data_dir / "uploads"]:
             path.mkdir(parents=True, exist_ok=True, mode=0o700)
             path.chmod(0o700)
-        if len(os.fsencode(self.socket)) > 100:
+        sockets = (self.socket, self.outcomes_socket) if self.export_outcomes else (self.socket,)
+        if any(len(os.fsencode(path)) > 100 for path in sockets):
             raise ValueError("runtime_dir is too long for a portable Unix socket")
