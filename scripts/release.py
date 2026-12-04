@@ -109,35 +109,33 @@ def push() -> None:
     version = current_version()
     version_tuple(version)
     tag = f"v{version}"
+    tag_ref = f"refs/tags/{tag}"
     head = run("git", "rev-parse", "HEAD")
-    if run("git", "cat-file", "-t", f"refs/tags/{tag}") != "tag":
+    if run("git", "cat-file", "-t", tag_ref) != "tag":
         raise ValueError("Release tag must be annotated.")
-    if run("git", "rev-parse", f"{tag}^{{commit}}") != head:
+    if run("git", "rev-parse", tag_ref + "^{commit}") != head:
         raise ValueError("Release tag must point at HEAD.")
     if run("git", "log", "-1", "--format=%s") != f"build: release {version}":
         raise ValueError("HEAD must be the dedicated release commit.")
+    expected = {
+        "refs/heads/main": head,
+        tag_ref: run("git", "rev-parse", tag_ref),
+        tag_ref + "^{}": head,
+    }
     subprocess.run(
         [
             "git",
             "push",
             "--atomic",
+            "--no-follow-tags",
             "origin",
             "refs/heads/main:refs/heads/main",
-            f"refs/tags/{tag}:refs/tags/{tag}",
+            f"{tag_ref}:{tag_ref}",
         ],
         check=True,
     )
-    refs = dict(
-        line.split()[::-1]
-        for line in run(
-            "git",
-            "ls-remote",
-            "origin",
-            "refs/heads/main",
-            f"refs/tags/{tag}^{{}}",
-        ).splitlines()
-    )
-    if refs.get("refs/heads/main") != head or refs.get(f"refs/tags/{tag}^{{}}") != head:
+    refs = dict(line.split()[::-1] for line in run("git", "ls-remote", "origin", *expected).splitlines())
+    if refs != expected:
         raise ValueError("Push returned but remote refs do not match; inspect before retrying.")
     print(f"Verified origin/main and {tag} at {head}.")
 
