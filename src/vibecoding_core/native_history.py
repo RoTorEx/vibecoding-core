@@ -64,6 +64,7 @@ PROVIDERS = {
             ".kimi-code",
             "KIMI_CODE_HOME",
             (
+                "sessions/*/*/agents/main/wire.jsonl",
                 "sessions/*/*/context.jsonl",
                 "sessions/*/*/agents/main/context.jsonl",
                 "sessions/*/agents/main/context.jsonl",
@@ -168,10 +169,27 @@ def message_text(value: Any) -> str:
             part["text"]
             for part in value
             if isinstance(part, dict)
-            and part.get("type") in (None, "text", "input_text", "output_text")
+            and part.get("type") in (None, "text", "Text", "input_text", "output_text")
+            and not part.get("thought")
             and isinstance(part.get("text"), str)
         )
     return ""
+
+
+def kimi_wire_message(row: dict) -> tuple[str | None, Any]:
+    if row.get("agentId") != "main":
+        return None, None
+    if row.get("type") == "turn.prompt":
+        origin = row.get("origin")
+        if isinstance(origin, dict) and origin.get("kind") == "user":
+            return "user", row.get("input")
+    elif row.get("type") == "context.append_loop_event":
+        event = row.get("event")
+        if isinstance(event, dict) and event.get("type") == "content.part":
+            part = event.get("part")
+            if isinstance(part, dict) and part.get("type") == "text":
+                return "assistant", part.get("text")
+    return None, None
 
 
 def visible_message(vendor: str, row: dict, native_id: str) -> tuple[str, str] | None:
@@ -183,9 +201,15 @@ def visible_message(vendor: str, row: dict, native_id: str) -> tuple[str, str] |
         payload = row.get("payload")
         if kind == "event_msg" and isinstance(payload, dict):
             subtype = payload.get("type")
-            if isinstance(subtype, str):
+            item = payload.get("item")
+            if subtype == "item_completed" and isinstance(item, dict):
+                item_type = item.get("type")
+                if isinstance(item_type, str):
+                    role = {"UserMessage": "user", "AgentMessage": "assistant"}.get(item_type)
+                content = item.get("content")
+            elif isinstance(subtype, str):
                 role = {"user_message": "user", "agent_message": "assistant"}.get(subtype)
-            content = payload.get("message")
+                content = payload.get("message")
     elif vendor == "antigravity":
         if row.get("status") == "DONE":
             role = {"USER_INPUT": "user", "PLANNER_RESPONSE": "assistant"}.get(kind or "")
@@ -203,7 +227,14 @@ def visible_message(vendor: str, row: dict, native_id: str) -> tuple[str, str] |
             if kind != "user" or not isinstance(origin, dict) or origin.get("kind") == "human":
                 role = kind
                 message = row.get("message")
-                content = message.get("content") if isinstance(message, dict) else row.get("content")
+                if isinstance(message, dict):
+                    content = message.get("content")
+                    if vendor == "qwen" and content is None:
+                        content = message.get("parts")
+                else:
+                    content = row.get("content")
+    elif vendor == "kimi" and kind in ("turn.prompt", "context.append_loop_event"):
+        role, content = kimi_wire_message(row)
     else:
         role = "assistant" if kind == "gemini" else row.get("role", kind)
         content = row.get("content")
@@ -219,6 +250,12 @@ def absolute_workspace(value: Any) -> str | None:
     return None
 
 
+def kimi_state_file(provider: Provider, path: Path) -> Path | None:
+    if provider.id == "kimi" and path.name == "wire.jsonl":
+        return path.parents[2] / "state.json"
+    return None
+
+
 def metadata(provider: Provider, path: Path, updated: float, workspace: str | None) -> Transcript | None:
     native_id = {
         "codex": path.stem[-36:],
@@ -226,6 +263,15 @@ def metadata(provider: Provider, path: Path, updated: float, workspace: str | No
         "kimi": path.parent.name if path.parent.name != "main" else path.parents[2].name,
     }.get(provider.id, path.stem)
     cwd, name, first_prompt = workspace, "", ""
+    archived = "archived_sessions" in path.parts
+    if state_file := kimi_state_file(provider, path):
+        state = read_object(state_file)
+        if not isinstance(state, dict) or state.get("id") != native_id:
+            return None
+        cwd = absolute_workspace(state.get("cwd"))
+        title = state.get("title")
+        name = title if isinstance(title, str) else ""
+        archived = state.get("archived") is True
     for index, row in enumerate(records(path)):
         if index >= 48:
             break
@@ -258,7 +304,7 @@ def metadata(provider: Provider, path: Path, updated: float, workspace: str | No
         (name or first_prompt or Path(cwd or "").name or "Chat")[:150],
         cwd,
         updated,
-        "archived_sessions" in path.parts,
+        archived,
     )
 
 
@@ -270,7 +316,7 @@ class NativeHistory:
         self.enabled = home is not None or (
             sys.platform == "darwin" and settings.host_root == Path("/") and not settings.inspect_command
         )
-        self.file_cache: dict[Path, tuple[int, int, Transcript | None]] = {}
+        self.file_cache: dict[Path, tuple[tuple[int, ...], Transcript | None]] = {}
         self.catalog: dict[tuple[str, str], tuple[float, dict[str, Transcript]]] = {}
         self.scan_lock = asyncio.Lock()
 
@@ -434,13 +480,16 @@ class NativeHistory:
                         except (OSError, ValueError):
                             pass
                     status = path.stat()
-                    stamp = (status.st_mtime_ns, status.st_size)
+                    stamp: tuple[int, ...] = (status.st_mtime_ns, status.st_size)
+                    if state_file := kimi_state_file(provider, path):
+                        status_state = state_file.lstat()
+                        stamp += (status_state.st_mtime_ns, status_state.st_size)
                     stored = self.file_cache.get(path)
-                    if stored is None or stored[:2] != stamp:
+                    if stored is None or stored[0] != stamp:
                         row = metadata(provider, path, status.st_mtime, workspace)
-                        self.file_cache[path] = (*stamp, row)
+                        self.file_cache[path] = (stamp, row)
                     else:
-                        row = stored[2]
+                        row = stored[1]
                     if row and (row.native_id not in result or result[row.native_id].updated < row.updated):
                         result[row.native_id] = row
                 except (FileNotFoundError, PermissionError, ValueError):
