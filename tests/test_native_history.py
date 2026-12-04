@@ -118,6 +118,144 @@ async def test_history_and_accounts_keep_the_native_id_without_exposing_other_da
         history.selection("codex", account_id)
 
 
+async def test_codex_history_renders_paginated_and_legacy_events(local_history):
+    history = local_history
+    provider, account = history.selection("codex", "native")
+    sid = str(uuid4())
+    transcript = account.root / f"sessions/2026/12/04/rollout-{sid}.jsonl"
+
+    def completed(kind, content):
+        return {
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "item": {"type": kind, "content": content},
+            },
+        }
+
+    save_rows(
+        transcript,
+        [
+            {"type": "session_meta", "payload": {"id": sid, "cwd": str(history.home), "source": "cli"}},
+            {"type": "event_msg", "payload": {"type": "user_message", "message": "Earlier question"}},
+            {"type": "event_msg", "payload": {"type": "agent_message", "message": "Earlier answer"}},
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": "Hidden context"}],
+                },
+            },
+            completed("UserMessage", [{"type": "text", "text": "Check the form"}]),
+            completed("Reasoning", [{"type": "Text", "text": "Private reasoning"}]),
+            completed("AgentMessage", [{"type": "Text", "text": "The form works."}]),
+        ],
+    )
+    item = await history.get(provider, account, sid)
+    conversation = await history.conversation(provider, item, None)
+    assert [(row["role"], row["text"]) for row in conversation["messages"]] == [
+        ("user", "Earlier question"),
+        ("assistant", "Earlier answer"),
+        ("user", "Check the form"),
+        ("assistant", "The form works."),
+    ]
+
+
+async def test_qwen_history_uses_text_parts_without_thoughts_or_tool_data(local_history):
+    history = local_history
+    provider, account = history.selection("qwen", "native")
+    sid = str(uuid4())
+    transcript = account.root / f"projects/project/chats/{sid}.jsonl"
+    save_rows(
+        transcript,
+        [
+            {
+                "type": "user",
+                "sessionId": sid,
+                "cwd": str(history.home),
+                "message": {"role": "user", "parts": [{"text": "Check Qwen history"}]},
+            },
+            {
+                "type": "assistant",
+                "sessionId": sid,
+                "message": {
+                    "role": "model",
+                    "parts": [
+                        {"text": "Hidden thought", "thought": True},
+                        {"functionCall": {"args": {"value": "Private argument"}}},
+                        {"text": "The Qwen chat reopened."},
+                    ],
+                },
+            },
+            {
+                "type": "tool_result",
+                "sessionId": sid,
+                "message": {"role": "user", "parts": [{"text": "Private tool result"}]},
+            },
+        ],
+    )
+    item = await history.get(provider, account, sid)
+    assert item.name == "Check Qwen history"
+    conversation = await history.conversation(provider, item, None)
+    assert [row["text"] for row in conversation["messages"]] == [
+        "Check Qwen history",
+        "The Qwen chat reopened.",
+    ]
+
+
+async def test_kimi_wire_history_uses_the_primary_agent_and_current_session_state(local_history):
+    history = local_history
+    provider, account = history.selection("kimi", "native")
+    sid = "session_" + uuid4().hex
+    directory = account.root / "sessions/project" / sid
+    transcript = directory / "agents/main/wire.jsonl"
+
+    def loop_message(kind, contents, agent="main"):
+        return {
+            "agentId": agent,
+            "type": "context.append_loop_event",
+            "event": {
+                "type": "content.part",
+                "part": {"type": kind, kind: contents},
+            },
+        }
+
+    save_rows(
+        transcript,
+        [
+            {
+                "agentId": "main",
+                "type": "turn.prompt",
+                "origin": {"kind": "user"},
+                "input": [{"type": "text", "text": "Check Kimi history"}],
+            },
+            {
+                "agentId": "main",
+                "type": "turn.prompt",
+                "origin": {"kind": "task"},
+                "input": [{"type": "text", "text": "Internal task callback"}],
+            },
+            loop_message("think", "Private reasoning"),
+            loop_message("text", "Child agent output", agent="worker"),
+            loop_message("text", "The Kimi chat reopened."),
+        ],
+    )
+    state_file = directory / "state.json"
+    state = {"id": sid, "cwd": str(history.home), "title": "The Kimi session", "archived": False}
+    state_file.write_text(json.dumps(state))
+    item = await history.get(provider, account, sid)
+    assert item.name == state["title"] and item.cwd == str(history.home)
+    conversation = await history.conversation(provider, item, None)
+    assert [(row["role"], row["text"]) for row in conversation["messages"]] == [
+        ("user", "Check Kimi history"),
+        ("assistant", "The Kimi chat reopened."),
+    ]
+    state_file.write_text(json.dumps({**state, "archived": True}))
+    history.catalog.clear()
+    assert (await history.get(provider, account, sid)).archived
+
+
 async def test_resume_uses_provider_stdin_and_a_durable_request_id(local_history, monkeypatch):
     history = local_history
     sid, workspace = claude_fixture(history)

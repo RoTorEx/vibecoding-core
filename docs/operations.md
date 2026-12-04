@@ -37,6 +37,12 @@ Installed operations read config/core/compose.env directly. Only explicit source
 builds consult REMOTE_VIBECODING_ROOT; lifecycle/status use installed files.
 Credential values must not enter Git, images, logs or shell command arguments.
 
+For a macOS workstation in the private device directory, use its lowercased
+`scutil --get LocalHostName` as both Core's configured `host_id` and the
+device subdomain label. Use the original hostname as the directory label.
+Enroll the directory health check, Web origin, and private DNS and HTTPS
+routes together so the card verifies the intended Core before it opens.
+
 On a workstation, set `export_outcomes = true` in Core configuration to serve
 the Node Tools collector on the mode-0600 `outcomes.sock` in `runtime_dir`.
 The socket serves `GET /events?after=ID` and `GET /sessions` with the fields

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Expose native provider history and resume existing conversations using the selected workstation account.
+- Read current Codex, Kimi Code, and Qwen Code history alongside earlier saved chats.
 
 - Offer a separate read-only Unix socket for workstation notification outcomes.
 
