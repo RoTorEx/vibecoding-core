@@ -49,7 +49,8 @@ def release_repo(tmp_path):
 def test_release_updates_cli_wheel_changelog_and_pushes_only_its_tag(release_repo, tmp_path):
     repo, run = release_repo
     initial = run("git", "rev-parse", "HEAD").stdout.strip()
-    run("git", "tag", "unrelated-local-tag")
+    run("git", "config", "push.followTags", "true")
+    run("git", "tag", "-a", "unrelated-local-tag", "-m", "Unrelated annotated tag")
     run(sys.executable, "scripts/release.py", input="999.0.0\n")
     assert run("uv", "run", "--frozen", "vibecoding-core", "--version").stdout.strip() == "999.0.0"
     assert run("git", "cat-file", "-t", "v999.0.0").stdout.strip() == "tag"
