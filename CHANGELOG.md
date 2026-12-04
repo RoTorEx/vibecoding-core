@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Expose native provider history and resume existing conversations using the selected workstation account.
+
 - Offer a separate read-only Unix socket for workstation notification outcomes.
 
 - Use Core-owned workspace paths directly for source Compose operations and workspace backup discovery.

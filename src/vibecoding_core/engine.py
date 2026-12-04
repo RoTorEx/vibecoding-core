@@ -17,6 +17,8 @@ from vibecoding_core import __version__
 from vibecoding_core.codex import CodexClient, RpcError, UnknownOutcome
 from vibecoding_core.config import Settings
 from vibecoding_core.host import inspect_directory
+from vibecoding_core.native_history import NativeHistory
+from vibecoding_core.native_turn import NativeTurns
 from vibecoding_core.speech import Speech
 from vibecoding_core.store import EngineStore, identifier
 
@@ -28,6 +30,8 @@ class Engine:
         self.settings = settings
         settings.prepare()
         self.store = EngineStore(settings.data_dir / "engine.db")
+        self.native_history = NativeHistory(settings, self.store)
+        self.native_turns = NativeTurns(self.native_history)
         self.client = client or CodexClient(
             settings.codex_command, self.on_event, self.on_request, self.disconnected
         )
@@ -649,6 +653,7 @@ class Engine:
 
     async def close(self) -> None:
         self.accepting = False
+        await self.native_turns.close()
         for task in list(self.tasks):
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
@@ -737,12 +742,14 @@ def application(engine: Engine) -> web.Application:
                     "ok": True,
                     "protocol_version": 1,
                     "media_read": True,
+                    "native_history": engine.native_history.enabled,
                     "version": __version__,
                     "revision": os.environ.get("VIBECODING_CORE_REVISION", "development"),
                     "host_id": engine.settings.host_id,
                     "codex_running": engine.client.running,
                     "accepting": engine.accepting,
-                    "busy": any(s["turn_id"] for s in engine.store.sessions()),
+                    "busy": bool(engine.native_turns.tasks)
+                    or any(s["turn_id"] for s in engine.store.sessions()),
                     "pending_requests": len(
                         engine.store.rows("SELECT id FROM requests WHERE state IN ('queued','dispatching')")
                     ),
@@ -864,6 +871,44 @@ def application(engine: Engine) -> web.Application:
             raise web.HTTPNotFound()
         return web.json_response(data)
 
+    async def native_history(request):
+        history = engine.native_history
+        if not history.enabled:
+            return web.json_response({"error": "Native chat history is unavailable on this host"}, status=404)
+        vendor = request.match_info.get("vendor")
+        if vendor is None:
+            return web.json_response({"vendors": history.vendors()})
+        provider, account = history.selection(vendor, request.query.get("account", "native"))
+        session_id = request.match_info.get("session_id")
+        if session_id is None:
+            return web.json_response(
+                await history.list(
+                    provider, account, request.query.get("q", ""), int(request.query.get("offset", "0"))
+                )
+            )
+        item = await history.get(provider, account, session_id)
+        if request.method == "POST":
+            if not engine.accepting:
+                return web.json_response({"error": "Core is temporarily in maintenance"}, status=503)
+            try:
+                data = await engine.native_turns.submit(provider, account, item, await request.json())
+            except web.HTTPConflict as exc:
+                return web.json_response({"error": exc.text}, status=409)
+            return web.json_response(data, status=202)
+        cursor = request.query.get("before")
+        data = await history.conversation(provider, item, int(cursor) if cursor else None)
+        data["can_send"] = (
+            not data["managed_id"]
+            and data["status"] != "active"
+            and engine.native_turns.available(provider, account, item)
+        )
+        data["turn"] = engine.native_turns.latest(provider, item)
+        return web.json_response(data)
+
+    app.router.add_get("/native/vendors", native_history)
+    app.router.add_get("/native/{vendor}/sessions", native_history)
+    app.router.add_get("/native/{vendor}/sessions/{session_id}", native_history)
+    app.router.add_post("/native/{vendor}/sessions/{session_id}/messages", native_history)
     app.router.add_get("/{tail:.*}", api)
     app.router.add_post("/{tail:.*}", api)
     return app

@@ -101,6 +101,25 @@ No server-request response is fabricated. Regular POST /messages also resolves
 pending async questions. Question events, pending_questions and Waiting status
 follow the existing API contract; protocol v1 remains compatible.
 
+## Native provider history
+
+The native Mac sets `native_history=true` on `/health`. The owner Web frontend
+uses the following additive routes over the Core Unix socket.
+
+- GET `/native/vendors` returns known providers with account IDs and labels.
+- GET `/native/{vendor}/sessions?account=ID&q=TEXT&offset=N` lists history with
+  native IDs, working directories, status and a cursor for additional chats.
+- GET `/native/{vendor}/sessions/{id}?account=ID&before=N` returns a page of
+  visible messages, the earlier-message cursor and continuation availability.
+- POST `/native/{vendor}/sessions/{id}/messages?account=ID` takes `request_id`
+  and `text`. A 202 response acknowledges capture. The chat detail exposes
+  the last delivery state. Reusing the same request ID with another target,
+  account or text is rejected. An uncertain result requires inspection.
+
+Paths and credential homes are derived locally from provider records. Native
+history excludes credential contents, tool arguments and private reasoning.
+Web exposes these routes through its existing VPN, host and CSRF controls.
+
 ## Selected media read
 
 GET /sessions/{id}/media-file?path=ABSOLUTE_HOST_PATH returns an existing session's

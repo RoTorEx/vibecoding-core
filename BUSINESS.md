@@ -41,6 +41,23 @@ namespace is needed for that access.
 
 ## State and recovery
 
+The native macOS history surface reads the selected provider's primary saved
+conversations from its workstation storage. It returns user text and visible
+assistant text, with native chat IDs, working directories and chronological
+history. Provider journals retain their native retention and account ownership.
+
+The client chooses a provider and a registered AI Fleet profile before sending.
+Each newly resumed operation receives that profile's native launch environment.
+A running app uses the account it started with. An active Codex thread on a known
+local daemon accepts queued input under its existing account. A running Claude
+or Antigravity conversation can be read from its journal. The corresponding
+provider retains control of live input in its current client.
+
+Native requests use durable IDs scoped to their provider, chat, account and
+input hash. The phone can reconnect and see the delivery state. Uncertain
+execution remains visible for inspection. Native history is independent of
+Core's existing managed Codex conversations and notification events.
+
 Core owns engine.db and native host threads. Node Tools owns the current collector
 cursor/work state, and Node Radar owns delivery receipts. Personal Notifier's old
 bot.db, cursor, counters and genuine receipts remain separate recovery/handover
