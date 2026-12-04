@@ -888,10 +888,11 @@ def application(engine: Engine) -> web.Application:
             )
         item = await history.get(provider, account, session_id)
         if request.method == "POST":
+            body = await request.json()
             if not engine.accepting:
                 return web.json_response({"error": "Core is temporarily in maintenance"}, status=503)
             try:
-                data = await engine.native_turns.submit(provider, account, item, await request.json())
+                data = await engine.native_turns.submit(provider, account, item, body)
             except web.HTTPConflict as exc:
                 return web.json_response({"error": exc.text}, status=409)
             return web.json_response(data, status=202)

@@ -288,6 +288,37 @@ async def test_resume_uses_provider_stdin_and_a_durable_request_id(local_history
     assert (await restarted.submit(provider, account, item, payload))["state"] == "done"
 
 
+async def test_core_drain_rejects_a_native_request_after_waiting_for_its_body(host, monkeypatch):
+    settings, engine, _, client = host
+    history = NativeHistory(settings, engine.store, home=settings.data_dir)
+    monkeypatch.setattr(history, "executable", lambda provider: "/bin/false")
+    engine.native_history = history
+    engine.native_turns = NativeTurns(history)
+    sid, _ = claude_fixture(history)
+    path = f"/native/claude/sessions/{sid}/messages"
+    started, release_body = asyncio.Event(), asyncio.Event()
+    request_json = web.Request.json
+
+    async def delayed_json(request, *args, **kwargs):
+        if request.path == path:
+            started.set()
+            await release_body.wait()
+        return await request_json(request, *args, **kwargs)
+
+    monkeypatch.setattr(web.Request, "json", delayed_json)
+    submission = asyncio.create_task(client.call(path, {"request_id": str(uuid4()), "text": "Test input"}))
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        assert await client.call("/drain", {"enabled": True}) == {"accepting": False}
+        assert not (await client.call("/health"))["busy"]
+    finally:
+        release_body.set()
+        (result,) = await asyncio.wait_for(asyncio.gather(submission, return_exceptions=True), 3)
+    assert isinstance(result, ConnectionError)
+    assert "temporarily in maintenance" in str(result)
+    assert not engine.store.rows("SELECT id FROM native_requests")
+
+
 async def test_live_codex_delivery_reaches_only_the_verified_account(local_history):
     history = local_history
     provider, account = history.selection("codex", "native")
