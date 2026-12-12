@@ -23,3 +23,4 @@ jobs:
       - run: make check
       - name: Build wheel without starting Core
         run: uv build --wheel --out-dir "$RUNNER_TEMP/core-dist"
+
