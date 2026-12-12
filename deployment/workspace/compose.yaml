@@ -40,7 +40,31 @@ services:
         target: /host
         read_only: true
     healthcheck:
-      test: ["CMD", "/app/.venv/bin/vibecoding-core", "health"]
+      # Use the same socket resolver as the CLI without starting the command stack.
+      test:
+        - CMD
+        - /app/.venv/bin/python
+        - -I
+        - -B
+        - -c
+        - |
+          import http.client, json, socket
+          from vibecoding_core.config import Settings
+          try:
+              with socket.socket(socket.AF_UNIX) as channel:
+                  channel.settimeout(4)
+                  channel.connect(str(Settings.load().socket))
+                  channel.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                  with http.client.HTTPResponse(channel) as reply:
+                      reply.begin()
+                      body = reply.read(8193) if reply.status == 200 else b""
+                      if reply.length or len(body) > 8192:
+                          raise ValueError
+                      data = json.loads(body)
+                      ready = isinstance(data, dict) and data.get("ok") is True and data.get("protocol_version") == 1
+          except (OSError, ValueError, http.client.HTTPException):
+              ready = False
+          raise SystemExit(0 if ready else 1)
       interval: 10s
       timeout: 5s
       retries: 3
